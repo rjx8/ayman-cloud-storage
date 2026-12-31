@@ -4,6 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
+<meta name="robots" content="noindex, nofollow, noarchive" />
+<meta name="referrer" content="no-referrer" />
 <link rel="icon" href="data:," />
 <title>ألبوماتي — ألبومات الأشخاص</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -555,7 +557,7 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.8a4 4 0 0 1 7.8-1.2"/></svg>
       <span id="lock-submit-text">فتح الألبوم</span>
     </button>
-    <p class="lock-note">الصور والمقاطع مشفّرة، ولا تُفك إلا برقمك السري.</p>
+    <p class="lock-note">الصور والمقاطع مشفّرة، ولا تُفك إلا برقمك السري. وكل محاولة غلط تزيد وقت الانتظار قبل اللي بعدها.</p>
   </form>
 </div>
 
@@ -1295,17 +1297,41 @@ function setLockBusy(busy, text){
   $("lock-input").disabled = busy;
   if (text) $("lock-submit-text").textContent = text;
 }
-function lockFailed(message){
+var failedAttempts = 0;
+var lockWaitUntil = 0;
+var lockWaitTimer = null;
+function lockFailed(message, waitSeconds){
   setLockBusy(false, "فتح الألبوم");
   $("lock-error").textContent = message;
   var card = $("lock-form");
   card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
   var input = $("lock-input");
-  input.focus(); input.select();
+  input.value = "";
+  input.focus();
+  if (waitSeconds > 0){
+    lockWaitUntil = Date.now() + waitSeconds * 1000;
+    var tick = function(){
+      var left = Math.ceil((lockWaitUntil - Date.now()) / 1000);
+      if (left <= 0){
+        clearInterval(lockWaitTimer); lockWaitTimer = null; lockWaitUntil = 0;
+        $("lock-submit").disabled = false;
+        $("lock-submit-text").textContent = "فتح الألبوم";
+        $("lock-error").textContent = "تقدر تحاول مرة ثانية الآن.";
+        return;
+      }
+      $("lock-submit").disabled = true;
+      $("lock-submit-text").textContent = "انتظر " + fmt(left) + (left === 1 ? " ثانية" : " ثوانٍ");
+      $("lock-error").textContent = message + " المحاولة التالية بعد " + fmt(left) + (left === 1 ? " ثانية." : " ثوانٍ.");
+    };
+    tick();
+    clearInterval(lockWaitTimer);
+    lockWaitTimer = setInterval(tick, 250);
+  }
 }
 $("lock-form").addEventListener("submit", function(e){
   e.preventDefault();
   if (unlocked) return;
+  if (Date.now() < lockWaitUntil) return;
   var password = $("lock-input").value;
   if (!password){ lockFailed("أدخل الرقم السري أولًا."); return; }
   if (!window.crypto || !crypto.subtle || !window.fetch){
@@ -1337,7 +1363,10 @@ $("lock-form").addEventListener("submit", function(e){
     renderAlbums();
   }).catch(function(err){
     if (err && err.message === "wrong-password"){
-      lockFailed("الرقم السري غير صحيح، حاول مرة ثانية.");
+      failedAttempts++;
+      var waits = [2, 5, 10, 20, 40, 60];
+      var wait = waits[Math.min(failedAttempts - 1, waits.length - 1)];
+      lockFailed("الرقم السري غير صحيح.", wait);
     } else {
       lockFailed("تعذّر فتح الألبوم الآن؛ تحقق من الاتصال وحاول مرة ثانية.");
     }
